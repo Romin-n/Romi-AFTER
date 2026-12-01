@@ -1,0 +1,74 @@
+name: Deploy AFTER
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Unzip site
+        run: |
+          python3 - <<'PY'
+          import zipfile
+          import pathlib
+
+          with zipfile.ZipFile('AFTER-mobile-gh.zip') as z:
+              for info in z.infolist():
+                  name = info.filename.replace('\\', '/')
+                  if name.endswith('/'):
+                      continue
+                  target = pathlib.Path('_site') / name
+                  target.parent.mkdir(parents=True, exist_ok=True)
+                  with z.open(info) as src, open(target, 'wb') as dst:
+                      dst.write(src.read())
+          PY
+          test -f _site/after.html
+
+      - name: Root redirect
+        run: |
+          cat > _site/index.html <<'HTML'
+          <!doctype html>
+          <html lang="zh-CN">
+          <head>
+            <meta charset="utf-8">
+            <meta name="viewport" content="width=device-width,initial-scale=1">
+            <meta http-equiv="refresh" content="0;url=./after.html">
+            <title>AFTER</title>
+          </head>
+          <body style="background:#05060a;margin:0">
+            <a href="./after.html" style="color:#fff;font:16px sans-serif;display:block;padding:40px">
+              进入 AFTER
+            </a>
+          </body>
+          </html>
+          HTML
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
