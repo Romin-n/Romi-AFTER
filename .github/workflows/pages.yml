@@ -42,10 +42,11 @@ jobs:
           PY
           test -f _site/after.html
 
-      - name: Live whitelist overlay
+      - name: Live config overlay
         run: |
           test -f whitelist.json
           cp whitelist.json _site/whitelist.json
+          if [ -f lovecheck.json ]; then cp lovecheck.json _site/lovecheck.json; fi
 
       - name: Root redirect
         run: |
