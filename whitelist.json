@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-14 20:36:43",
+  "updatedAt": "2026-12-14 20:56:44",
   "count": 481,
   "hashes": [
     "10e2cd64285cc7e2a53e7f9b8fd645b144f05ab20c9fe6c2dee035636fc197a2",
@@ -489,5 +489,10 @@
     "572e937c96201abfeb17b5416652abceeb84e907524f1ba6b53e65c4afc209ec",
     "dedd512049587834b7ffac54d81bb84590b2ee24e53ae6fa1f50f40a14f70b89",
     "f300f6daa2577362c94a4160f77c1b5383ec1afd05d8e2f2ca75cbe0026e8e56"
+  ],
+  "bannedQQ": [
+    "1462531495",
+    "2738774916",
+    "3942682518"
   ]
 }
