@@ -47,6 +47,8 @@ jobs:
           test -f whitelist.json
           cp whitelist.json _site/whitelist.json
           if [ -f lovecheck.json ]; then cp lovecheck.json _site/lovecheck.json; fi
+          if [ -f version.json ]; then cp version.json _site/version.json; fi
+          if [ -f gate-config.json ]; then cp gate-config.json _site/gate-config.json; fi
 
       - name: Root redirect
         run: |
