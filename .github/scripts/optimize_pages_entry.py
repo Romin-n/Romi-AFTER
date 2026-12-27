@@ -12,9 +12,13 @@ stay untouched.  It:
 from __future__ import annotations
 
 import hashlib
+import json
 import pathlib
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
 
 
 LINK_RE = re.compile(r'<link\b[^>]*\brel=["\']stylesheet["\'][^>]*>', re.I)
@@ -37,6 +41,42 @@ def is_local(asset: str) -> bool:
 def asset_path(root: pathlib.Path, url: str) -> pathlib.Path:
     clean = url.split("?", 1)[0].split("#", 1)[0].lstrip("./")
     return root / clean
+
+
+def esbuild_minify(kind: str, data: bytes) -> bytes:
+    """Minify with esbuild if available; never fail the deploy if the runner lacks it."""
+    esbuild = shutil.which("esbuild")
+    npx = shutil.which("npx") or shutil.which("npx.cmd")
+    if esbuild:
+        cmd = [esbuild]
+    elif npx:
+        cmd = [npx, "--yes", "esbuild@0.28.2"]
+    else:
+        print("esbuild/npx not found; keeping unminified %s" % kind, file=sys.stderr)
+        return data
+    with tempfile.TemporaryDirectory() as td:
+        src = pathlib.Path(td) / ("input." + kind)
+        dst = pathlib.Path(td) / ("output." + kind)
+        src.write_bytes(data)
+        cmd = cmd + [str(src)]
+        if kind == "js":
+            cmd += ["--minify-whitespace", "--minify-syntax"]
+        else:
+            cmd += ["--minify"]
+        cmd += ["--log-level=error", "--outfile=" + str(dst)]
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+            if r.returncode == 0 and dst.is_file() and dst.stat().st_size > 0:
+                out = dst.read_bytes()
+                if kind == "js":
+                    # Syntax sanity: keep esbuild's earlier warning (assign-to-const in app code)
+                    # out of stdout but do not let it hide a real parse failure.
+                    pass
+                return out
+            print("esbuild minify skipped (%s): %s" % (kind, (r.stderr or "").strip()[:300]), file=sys.stderr)
+        except Exception as exc:
+            print("esbuild minify skipped (%s): %r" % (kind, exc), file=sys.stderr)
+    return data
 
 
 def patch_access_gate(js: str) -> str:
@@ -78,6 +118,18 @@ def patch_access_gate(js: str) -> str:
 
   function loadGateConfig() {
     if (gateCfgPromise) return gateCfgPromise;
+    var inline = normalizeGateCfg(window.AFTER_GATE_CONFIG || null);
+    if (inline) {
+      /* 构建时把 gate-config.json 内联进页面：门禁立即出现，不再等 GitHub 网络 */
+      gateCfg = inline;
+      gateCfgPromise = Promise.resolve(gateCfg);
+      Promise.all([fetchGateConfigFrom(GATE_CONFIG_URL), fetchGateConfigFrom(GATE_CONFIG_FALLBACK_URL)]).then(function (results) {
+        for (var i = 0; i < results.length; i++) {
+          if (results[i]) { applyGateConfig(results[i]); break; }
+        }
+      }).catch(function () {});
+      return gateCfgPromise;
+    }
     var cached = readGateCfgCache();
     if (cached) {
       /* 这份网关配置本机已有：立即用缓存放行，后台静默刷新，不再先等 GitHub 两跳 */
@@ -90,14 +142,18 @@ def patch_access_gate(js: str) -> str:
       }).catch(function () {});
       return gateCfgPromise;
     }
-    gateCfgPromise = (async function () {
-      /* 两个源并行拉，哪个先回有效配置用哪个，慢网最多等一个超时而不是两跳 */
-      var results = await Promise.all([fetchGateConfigFrom(GATE_CONFIG_URL), fetchGateConfigFrom(GATE_CONFIG_FALLBACK_URL)]);
-      for (var i = 0; i < results.length; i++) {
-        if (results[i]) { applyGateConfig(results[i]); break; }
+    gateCfgPromise = new Promise(function (resolve) {
+      /* 两个源并行拉，谁先回有效配置立即放行，不再等最慢的一条 */
+      var settled = false;
+      var left = 2;
+      function done(cfg) {
+        left -= 1;
+        if (!settled && cfg) { settled = true; applyGateConfig(cfg); resolve(gateCfg); }
+        else if (!settled && left <= 0) { settled = true; resolve(gateCfg); }
       }
-      return gateCfg;
-    })();
+      fetchGateConfigFrom(GATE_CONFIG_URL).then(done, function () { done(null); });
+      fetchGateConfigFrom(GATE_CONFIG_FALLBACK_URL).then(done, function () { done(null); });
+    });
     return gateCfgPromise;
   }
 
@@ -366,6 +422,7 @@ def optimize(site: pathlib.Path) -> dict:
             raise RuntimeError("missing stylesheet %s" % url)
         css_parts.append("/* ==== %s ==== */\n%s\n" % (url.split("?", 1)[0], read_text(p)))
     css_bytes = "".join(css_parts).encode("utf-8")
+    css_bytes = esbuild_minify("css", css_bytes)
     css_name = "css/after.bundle.%s.css" % sha8(css_bytes)
     (site / css_name).write_bytes(css_bytes)
 
@@ -373,7 +430,20 @@ def optimize(site: pathlib.Path) -> dict:
         hm = HREF_RE.search(m.group(0))
         if hm and is_local(hm.group(1)):
             html = html[:m.start()] + html[m.end():]
+    gate_cfg_inline = ""
+    cfg_path = site / "gate-config.json"
+    if cfg_path.is_file():
+        try:
+            cfg = json.loads(read_text(cfg_path))
+            if isinstance(cfg, dict) and cfg:
+                gate_cfg_inline = (
+                    "<script>window.AFTER_GATE_CONFIG=%s;</script>\n"
+                    % json.dumps(cfg, ensure_ascii=False, separators=(",", ":"))
+                )
+        except Exception:
+            pass
     preconnect = (
+        gate_cfg_inline +
         '<link rel="preconnect" href="https://after-gate.loc.cc" crossorigin />\n'
         '<link rel="dns-prefetch" href="https://after-gate.loc.cc" />\n'
         '<link rel="stylesheet" href="%s" />\n' % css_name
@@ -406,6 +476,7 @@ def optimize(site: pathlib.Path) -> dict:
     if not access_patched:
         raise RuntimeError("access-gate.js was not in startup scripts")
     js_bytes = "".join(js_parts).encode("utf-8")
+    js_bytes = esbuild_minify("js", js_bytes)
     js_name = "js/after.bundle.%s.js" % sha8(js_bytes)
     (site / js_name).write_bytes(js_bytes)
 
@@ -436,6 +507,24 @@ def optimize(site: pathlib.Path) -> dict:
         '<img id="lovePunishImg" src="assets/love/1795705433864.jpeg" alt="" loading="lazy" decoding="async" />',
     )
 
+    # 4) Native lazy-load for below-the-fold / hidden-panel images that are real
+    #    <img src> tags (the JS preloads stay untouched).  Old WebViews ignore it.
+    img_re = re.compile(r"<img\b[^>]*>", re.I)
+    lazy_count = 0
+
+    # Keep simple: insert before the closing '>' (HTML allows any attribute order).
+    def add_lazy_simple(m):
+        nonlocal lazy_count
+        tag = m.group(0)
+        if re.search(r"\bloading\s*=", tag, re.I):
+            return tag
+        if not re.search(r"\bsrc\s*=", tag, re.I):
+            return tag
+        lazy_count += 1
+        return tag[:-1].rstrip() + ' loading="lazy" decoding="async">'
+
+    html = img_re.sub(add_lazy_simple, html)
+
     html_bytes = html.encode("utf-8")
     html_path.write_bytes(html_bytes)
     # Root URL now opens the app directly instead of paying for a 0-second
@@ -446,6 +535,8 @@ def optimize(site: pathlib.Path) -> dict:
         "css": [css_name, len(css_bytes), len(css_urls)],
         "js": [js_name, len(js_bytes), len(script_matches)],
         "html": len(html_bytes),
+        "lazy_imgs": lazy_count,
+        "inline_gate_cfg": bool(gate_cfg_inline),
     }
 
 

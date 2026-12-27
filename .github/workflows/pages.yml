@@ -57,6 +57,9 @@ jobs:
           if [ -f version.json ]; then cp version.json _site/version.json; fi
           if [ -f gate-config.json ]; then cp gate-config.json _site/gate-config.json; fi
 
+      - name: Install esbuild
+        run: npm install -g esbuild@0.28.2
+
       - name: Optimize entry
         run: |
           python3 .github/scripts/optimize_pages_entry.py _site
