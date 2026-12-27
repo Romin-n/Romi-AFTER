@@ -1,9 +1,9 @@
 {
-  "versionCode": 753,
+  "versionCode": 765,
   "versionName": "1.1",
   "force": true,
-  "minVersionCode": 753,
+  "minVersionCode": 765,
   "url": "https://romin-n.github.io/Romi-AFTER/",
-  "notes": "更新：音游新增连奏符并适配低难度；四首新曲原曲与乐器声并存；That Girl 仅电吉他，左见即兴限电吉他与钢琴，圣诞快乐劳伦斯先生 / Track in Time 仅钢琴；扭蛋机调整爆率与前三次轮空星星，新年主题添加 2027 头像框，画片可保存相册并支持一机一码无水印兑换（设备码 6 位字母数字）；修复日语朗读与 IVORY TOWER 视频顺序，桌面图标只保留 Load / 左见 / 林创。",
-  "updatedAt": "2026-12-26T22:17:27.422713+00:00"
+  "notes": "左见想笑/开心时会切到明显笑出来的表情差分；圣诞帽支持点击后拖动调整位置（重置/完成），每套衣服单独记住位置，换装不再错位。",
+  "updatedAt": "2026-12-27T04:16:02.786477+00:00"
 }

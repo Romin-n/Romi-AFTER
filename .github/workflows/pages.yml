@@ -24,6 +24,13 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Reassemble site zip
+        run: |
+          if [ ! -f AFTER-mobile-gh.zip ]; then
+            cat AFTER-mobile-gh.zip.part* > AFTER-mobile-gh.zip
+          fi
+          test -f AFTER-mobile-gh.zip
+
       - name: Unzip site
         run: |
           python3 - <<'PY'
