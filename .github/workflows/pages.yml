@@ -57,24 +57,9 @@ jobs:
           if [ -f version.json ]; then cp version.json _site/version.json; fi
           if [ -f gate-config.json ]; then cp gate-config.json _site/gate-config.json; fi
 
-      - name: Root redirect
+      - name: Optimize entry
         run: |
-          cat > _site/index.html <<'HTML'
-          <!doctype html>
-          <html lang="zh-CN">
-          <head>
-            <meta charset="utf-8">
-            <meta name="viewport" content="width=device-width,initial-scale=1">
-            <meta http-equiv="refresh" content="0;url=./after.html">
-            <title>AFTER</title>
-          </head>
-          <body style="background:#05060a;margin:0">
-            <a href="./after.html" style="color:#fff;font:16px sans-serif;display:block;padding:40px">
-              进入 AFTER
-            </a>
-          </body>
-          </html>
-          HTML
+          python3 .github/scripts/optimize_pages_entry.py _site
 
       - name: Setup Pages
         uses: actions/configure-pages@v5
