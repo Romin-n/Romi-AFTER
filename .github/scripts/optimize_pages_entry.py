@@ -496,6 +496,10 @@ def optimize(site: pathlib.Path) -> dict:
     else:
         insert_at = first_pos
     html = html[:insert_at] + '\n<script src="%s"></script>' % js_name + html[insert_at:]
+    html = html.replace(
+        '<link rel="stylesheet" href="%s" />' % css_name,
+        '<link rel="preload" as="script" href="%s" />\n<link rel="stylesheet" href="%s" />' % (js_name, css_name),
+    )
 
     # 3) Defer assets that only belong to the hidden punishment modal.
     html = html.replace(
@@ -524,6 +528,84 @@ def optimize(site: pathlib.Path) -> dict:
         return tag[:-1].rstrip() + ' loading="lazy" decoding="async">'
 
     html = img_re.sub(add_lazy_simple, html)
+
+    # 5) Service worker: returning visitors (and players hitting a bad GitHub
+    #    Pages day) boot from the local cache; API/config files stay live.
+    site_ver = sha8((js_name + css_name + gate_cfg_inline + html).encode("utf-8"))
+    sw_cache = "after-static-" + site_ver
+    sw_js = """/* EmptyBox AFTER static cache - generated at deploy time */
+const CACHE = %s;
+const CORE = ['./', './index.html', './after.html', './%s', './%s'].map(function (u) { return new URL(u, self.location.href).href; });
+self.addEventListener('install', function (event) {
+  event.waitUntil((async function () {
+    const cache = await caches.open(CACHE);
+    await Promise.all(CORE.map(async function (u) {
+      try {
+        const res = await fetch(u, { cache: 'default' });
+        if (res && res.ok) await cache.put(u, res.clone());
+      } catch (e) {}
+    }));
+    await self.skipWaiting();
+  })());
+});
+self.addEventListener('activate', function (event) {
+  event.waitUntil((async function () {
+    const keys = await caches.keys();
+    await Promise.all(keys.filter(function (k) { return k.indexOf('after-static-') === 0 && k !== CACHE; }).map(function (k) { return caches.delete(k); }));
+    await self.clients.claim();
+  })());
+});
+function skipPath(url) {
+  return /(?:whitelist\\.json|gate-config\\.json|version\\.json|\\/sw\\.js)$/i.test(url.pathname) ||
+    /\\.(?:mp3|mp4|webm|ogg|wav|m4a)$/i.test(url.pathname);
+}
+self.addEventListener('fetch', function (event) {
+  const req = event.request;
+  if (req.method !== 'GET') return;
+  const url = new URL(req.url);
+  if (url.origin !== self.location.origin) return;
+  if (skipPath(url)) return;
+  const isNav = req.mode === 'navigate';
+  event.respondWith((async function () {
+    const cache = await caches.open(CACHE);
+    if (isNav) {
+      const navKey = url.origin + url.pathname;
+      let cached = await cache.match(navKey, { ignoreSearch: true });
+      if (!cached) cached = await cache.match(url.origin + '/', { ignoreSearch: true });
+      if (cached) return cached;
+      try {
+        const res = await fetch(req);
+        if (res && res.ok) await cache.put(navKey, res.clone());
+        return res;
+      } catch (e) {
+        return new Response('offline', { status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+      }
+    }
+    const cached = await cache.match(req, { ignoreSearch: true });
+    if (cached) return cached;
+    try {
+      const res = await fetch(req);
+      if (res && res.ok) await cache.put(req, res.clone());
+      return res;
+    } catch (e) {
+      const fallback = await cache.match(req, { ignoreSearch: true });
+      if (fallback) return fallback;
+      throw e;
+    }
+  })());
+});
+""" % (json.dumps(sw_cache), css_name, js_name)
+    (site / "sw.js").write_text(sw_js, encoding="utf-8", newline="\n")
+    sw_reg = (
+        "<script>(function(){if('serviceWorker' in navigator&&"
+        "(location.protocol==='https:'||location.hostname==='localhost'||location.hostname==='127.0.0.1')){"
+        "navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).catch(function(){});"
+        "}})();</script>\n"
+    )
+    if "</body>" in html:
+        html = html.replace("</body>", sw_reg + "</body>", 1)
+    else:
+        html = html + sw_reg
 
     html_bytes = html.encode("utf-8")
     html_path.write_bytes(html_bytes)
